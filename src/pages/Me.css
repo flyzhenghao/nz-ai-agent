@@ -1,0 +1,122 @@
+.me-header {
+    background-color: var(--wc-white);
+    padding: 80px 24px 40px;
+    /* Top padding for status bar area */
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+}
+
+.me-profile {
+    display: flex;
+    align-items: center;
+    width: 100%;
+}
+
+.me-avatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 8px;
+    margin-right: 16px;
+}
+
+.me-info {
+    flex: 1;
+}
+
+.me-name {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--wc-text-black);
+    margin-bottom: 4px;
+}
+
+.me-id {
+    font-size: 14px;
+    color: var(--wc-text-black);
+    margin-bottom: 8px;
+}
+
+.status-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border: 1px solid var(--wc-text-grey);
+    border-radius: 12px;
+    font-size: 12px;
+    color: var(--wc-text-secondary);
+}
+
+.me-qr {
+    display: flex;
+    align-items: center;
+    color: var(--wc-text-grey);
+}
+
+.qr-icon {
+    font-size: 20px;
+    margin-right: 8px;
+}
+
+.arrow-icon {
+    font-size: 20px;
+}
+
+/* Reuse discover list styles if needed, or ensure they are global. 
+   For this implementation, I'll assume we import Discover.css or duplicate essential parts if scoped.
+   Actually, I'll just add the list styles here to be safe since I didn't make them global.
+*/
+
+.discover-list {
+    background-color: var(--wc-bg-grey);
+}
+
+.discover-group {
+    margin-bottom: 8px;
+    background-color: var(--wc-white);
+    border-top: 1px solid var(--wc-divider);
+    border-bottom: 1px solid var(--wc-divider);
+}
+
+.discover-item {
+    display: flex;
+    align-items: center;
+    padding: 12px 16px;
+    position: relative;
+}
+
+.discover-item:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 56px;
+    right: 0;
+    height: 1px;
+    background-color: var(--wc-divider);
+}
+
+.discover-item:active {
+    background-color: var(--wc-bg-grey);
+}
+
+.discover-icon {
+    font-size: 22px;
+    margin-right: 16px;
+    display: flex;
+    align-items: center;
+}
+
+.discover-label {
+    flex: 1;
+    font-size: 16px;
+    color: var(--wc-text-black);
+}
+
+.discover-arrow::after {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-top: 2px solid #C7C7CC;
+    border-right: 2px solid #C7C7CC;
+    transform: rotate(45deg);
+}
