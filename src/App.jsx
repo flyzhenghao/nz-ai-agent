@@ -91,7 +91,7 @@ function App() {
 
   return (
     <LanguageProvider>
-      <Router>
+      <Router basename="/nz-ai-agent">
         <Routes>
           <Route path="/" element={<LandingPage />} />
 
