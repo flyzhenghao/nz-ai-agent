@@ -5,26 +5,34 @@ import ChatInput from '../components/ChatInput';
 import LanguageToggle from '../components/LanguageToggle';
 import PropertyCard from '../components/PropertyCard';
 import CmaReport from '../components/CmaReport';
+import { parseRequirements, getNextQuestion } from '../utils/requirementParser';
 
-const ChatPage = () => {
+const ChatPage = ({ user, onLogout }) => {
     const { t, language } = useLanguage();
     const [messages, setMessages] = useState([]);
     const [isTyping, setIsTyping] = useState(false);
-    const [step, setStep] = useState(0);
-    // Steps: 
-    // 0: Role
-    // Buyer: 1: Location, 2: Budget, 3: Bedrooms, 4: Bathrooms, 5: Land, 6: Suggestions, 7: Summary, 8: Ask Sub, 9: Email, 10: Freq, 11: Results, 12: Select
-    // Seller: 100: Address, 101: Generating CMA, 102: Show CMA, 103: Satisfaction, 104: Feedback, 105: Agent Pref, 106: Show Agent, 107: Ask SMS, 108: Show Template
+    const [step, setStep] = useState(0); // 0: Role Selection, 100+: Seller Flow
+
+    // Buyer Flow State
+    const [buyerState, setBuyerState] = useState({
+        status: 'IDLE', // 'IDLE', 'DISCOVERY', 'SUMMARY', 'DONE'
+        missingFields: ['location', 'budget', 'bedrooms']
+    });
 
     const [userData, setUserData] = useState({
         role: '', location: '', budget: '', bedrooms: '', bathrooms: '', land: '',
-        constraints: [], email: '', frequency: '', selectedProperties: [],
-        address: '', agentPref: '', recommendedAgent: null
+        constraints: [], email: user?.email || '', frequency: '', selectedProperties: [],
+        address: '', agentPref: '', recommendedAgent: null,
+        // Post-flow flags
+        emailRequested: false,
+        emailSkipped: false,
+        resultsShown: false,
+        openHomeAsked: false
     });
     const [smsContent, setSmsContent] = useState('');
     const [isEditingSms, setIsEditingSms] = useState(false);
     const messagesEndRef = useRef(null);
-    const hasInitialized = useRef(false); // Fix for double-render in Strict Mode
+    const hasInitialized = useRef(false);
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -45,6 +53,13 @@ const ChatPage = () => {
         scrollToBottom();
     }, [messages, isTyping]);
 
+    // Update email if user prop changes
+    useEffect(() => {
+        if (user?.email) {
+            setUserData(prev => ({ ...prev, email: user.email }));
+        }
+    }, [user]);
+
     // Initial Greeting
     useEffect(() => {
         if (!hasInitialized.current) {
@@ -60,8 +75,7 @@ const ChatPage = () => {
                 }]);
             }, 500);
         }
-    }, [language]); // Note: language dependency might re-trigger if language changes, but hasInitialized prevents it. 
-    // Ideally we reset hasInitialized if we want to restart flow on language change, but for now we keep history.
+    }, [language]);
 
     const addAiMessage = (text) => {
         setIsTyping(true);
@@ -77,114 +91,161 @@ const ChatPage = () => {
         setMessages(prev => [...prev, { text, isAi: false }]);
 
         const nextValue = value || text;
-        processStep(step, nextValue);
+
+        if (step === 0) {
+            processRoleSelection(nextValue);
+        } else if (userData.role === 'buyer') {
+            processBuyerFlow(text, nextValue);
+        } else {
+            processSellerFlow(step, nextValue);
+        }
     };
 
-    const processStep = (currentStep, value) => {
-        if (currentStep === 0) { // Role
-            setUserData(prev => ({ ...prev, role: value }));
-            if (value === 'buyer') {
-                setStep(1);
-                addAiMessage(t('chat.ask_location'));
+    const processRoleSelection = (value) => {
+        setUserData(prev => ({ ...prev, role: value }));
+        if (value === 'buyer') {
+            setStep(1); // Switch to Buyer Mode (managed by buyerState)
+            setBuyerState(prev => ({ ...prev, status: 'DISCOVERY' }));
+            addAiMessage("Hello! I'm your dedicated property specialist. To get started, could you tell me a bit about what you're looking for? (e.g., 'A 3-bedroom family home in Remuera under $2M')");
+        } else {
+            setStep(100);
+            addAiMessage(t('chat.ask_address'));
+        }
+    };
+
+    // --- INTELLIGENT BUYER FLOW ---
+    const processBuyerFlow = (text, value) => {
+        if (buyerState.status === 'DISCOVERY') {
+            // 1. Parse Input
+            const extracted = parseRequirements(text);
+
+            // 2. Merge with existing data
+            const updatedData = { ...userData };
+            if (extracted.location) updatedData.location = extracted.location;
+            if (extracted.budget) updatedData.budget = extracted.budget;
+            if (extracted.bedrooms) updatedData.bedrooms = extracted.bedrooms;
+            if (extracted.bathrooms) updatedData.bathrooms = extracted.bathrooms;
+            if (extracted.features.length > 0) {
+                updatedData.constraints = [...new Set([...updatedData.constraints, ...extracted.features])];
+            }
+            setUserData(updatedData);
+
+            // 3. Determine next step
+            const nextQuestion = getNextQuestion(updatedData);
+
+            if (nextQuestion) {
+                // Still missing info
+                addAiMessage(nextQuestion);
             } else {
-                setStep(100);
-                addAiMessage(t('chat.ask_address'));
+                // All critical info gathered -> Move to Summary
+                setBuyerState(prev => ({ ...prev, status: 'SUMMARY' }));
+                showSummary(updatedData);
+            }
+        } else if (buyerState.status === 'SUMMARY') {
+            if (value === 'CONFIRM') {
+                setBuyerState(prev => ({ ...prev, status: 'DONE' }));
+                askSubscription();
+            } else if (value === 'MODIFY') {
+                setBuyerState(prev => ({ ...prev, status: 'DISCOVERY' }));
+                addAiMessage("No problem. What would you like to change? (e.g., 'Change budget to $1.8M')");
+            } else {
+                // User typed something during summary, treat as modification
+                setBuyerState(prev => ({ ...prev, status: 'DISCOVERY' }));
+                processBuyerFlow(text, value); // Recurse to parse the change
+            }
+        } else if (buyerState.status === 'DONE') {
+            // Post-search flow (Subscription, Results, etc.)
+
+            if (!userData.emailRequested) {
+                if (value === 'YES') {
+                    // Check if we already have email (from login)
+                    if (userData.email) {
+                        setUserData(prev => ({ ...prev, emailRequested: true }));
+                        // Skip asking email, go straight to frequency
+                        addAiMessage(t('chat.ask_frequency'));
+                        setTimeout(() => {
+                            setMessages(prev => [...prev, {
+                                type: 'options',
+                                options: [
+                                    { label: t('chat.freq_instant'), value: 'Instant' },
+                                    { label: t('chat.freq_daily'), value: 'Daily' },
+                                    { label: t('chat.freq_weekly'), value: 'Weekly' }
+                                ]
+                            }]);
+                        }, 500);
+                    } else {
+                        setUserData(prev => ({ ...prev, emailRequested: true }));
+                        addAiMessage(t('chat.ask_email'));
+                    }
+                } else if (value === 'NO') {
+                    setUserData(prev => ({ ...prev, emailRequested: true, emailSkipped: true }));
+                    showResults();
+                }
+            } else if (!userData.email && !userData.emailSkipped) {
+                setUserData(prev => ({ ...prev, email: value }));
+                addAiMessage(t('chat.ask_frequency'));
+                setTimeout(() => {
+                    setMessages(prev => [...prev, {
+                        type: 'options',
+                        options: [
+                            { label: t('chat.freq_instant'), value: 'Instant' },
+                            { label: t('chat.freq_daily'), value: 'Daily' },
+                            { label: t('chat.freq_weekly'), value: 'Weekly' }
+                        ]
+                    }]);
+                }, 500);
+            } else if (userData.email && !userData.frequency) {
+                setUserData(prev => ({ ...prev, frequency: value }));
+                showResults();
+            } else if (userData.resultsShown && !userData.openHomeAsked) {
+                if (value === 'YES') {
+                    setUserData(prev => ({ ...prev, openHomeAsked: true }));
+                    addAiMessage(t('chat.ask_select_properties'));
+                    showSelectableResults();
+                } else {
+                    addAiMessage("Thank you! An agent will be in touch shortly.");
+                }
+            } else if (userData.openHomeAsked) {
+                if (value === 'DONE') {
+                    generateRoute();
+                    saveClientData(userData);
+                }
             }
         }
-        // --- BUYER FLOW ---
-        else if (currentStep === 1) { // Location
-            setUserData(prev => ({ ...prev, location: value }));
-            setStep(2);
-            addAiMessage(t('chat.ask_budget'));
-        } else if (currentStep === 2) { // Budget
-            setUserData(prev => ({ ...prev, budget: value }));
-            setStep(3);
-            addAiMessage(t('chat.ask_bedrooms'));
-        } else if (currentStep === 3) { // Bedrooms
-            setUserData(prev => ({ ...prev, bedrooms: value }));
-            setStep(4);
-            addAiMessage(t('chat.ask_bathrooms'));
-        } else if (currentStep === 4) { // Bathrooms
-            setUserData(prev => ({ ...prev, bathrooms: value }));
-            setStep(5);
-            addAiMessage(t('chat.ask_land'));
-        } else if (currentStep === 5) { // Land -> Suggestions
-            setUserData(prev => ({ ...prev, land: value }));
-            setStep(6);
-            addAiMessage(t('chat.suggestions_intro'));
-            setTimeout(() => {
-                setMessages(prev => [...prev, {
-                    type: 'suggestions',
-                    options: [
-                        { label: t('chat.suggestion_seaview'), value: 'Sea View' },
-                        { label: t('chat.suggestion_flood'), value: 'No Flood Zone' },
-                        { label: t('chat.suggestion_plaster'), value: 'No Plaster' },
-                        { label: t('chat.confirm_btn'), value: 'DONE' }
-                    ]
-                }]);
-            }, 1500);
-        } else if (currentStep === 6) { // Handling Suggestions
-            if (value === 'DONE') {
-                setStep(7);
-                showSummary();
-            } else {
-                setUserData(prev => ({
-                    ...prev,
-                    constraints: [...prev.constraints, value]
-                }));
-                setStep(7);
-                showSummary();
-            }
-        } else if (currentStep === 7) { // Summary Confirmation
-            if (value === 'CONFIRM') {
-                setStep(8);
-                askSubscription();
-            } else {
-                setStep(1);
-                addAiMessage(t('chat.ask_location'));
-            }
-        } else if (currentStep === 8) { // Subscription Yes/No
-            if (value === 'YES') {
-                setStep(9);
-                addAiMessage(t('chat.ask_email'));
-            } else {
-                setStep(11); // Skip to Results
-                showResults();
-            }
-        } else if (currentStep === 9) { // Email Input
-            setUserData(prev => ({ ...prev, email: value }));
-            setStep(10);
-            addAiMessage(t('chat.ask_frequency'));
+    };
+
+    const showSummary = (data) => {
+        setIsTyping(true);
+        setTimeout(() => {
+            setIsTyping(false);
+            const summary = `
+        Location: ${data.location || 'Not specified'}
+        Budget: ${data.budget || 'Not specified'}
+        Bedrooms: ${data.bedrooms || 'Not specified'}
+        Bathrooms: ${data.bathrooms || 'Not specified'}
+        Features: ${data.constraints.join(', ') || 'None'}
+      `;
+
+            setMessages(prev => [...prev, {
+                text: "Thank you. I've put together a brief based on our chat. Please check if this looks right:\n" + summary,
+                isAi: true
+            }]);
+
             setTimeout(() => {
                 setMessages(prev => [...prev, {
                     type: 'options',
                     options: [
-                        { label: t('chat.freq_instant'), value: 'Instant' },
-                        { label: t('chat.freq_daily'), value: 'Daily' },
-                        { label: t('chat.freq_weekly'), value: 'Weekly' }
+                        { label: t('chat.confirm_btn'), value: 'CONFIRM' },
+                        { label: t('chat.modify_btn'), value: 'MODIFY' }
                     ]
                 }]);
             }, 500);
-        } else if (currentStep === 10) { // Frequency -> Results
-            setUserData(prev => ({ ...prev, frequency: value }));
-            setStep(11);
-            showResults();
-        } else if (currentStep === 11) { // Open Home Yes/No
-            if (value === 'YES') {
-                setStep(12);
-                addAiMessage(t('chat.ask_select_properties'));
-                showSelectableResults();
-            } else {
-                addAiMessage("Thank you! An agent will be in touch shortly.");
-            }
-        } else if (currentStep === 12) { // Property Selection Done
-            if (value === 'DONE') {
-                generateRoute();
-                saveClientData(userData); // Save Buyer Data
-            }
-        }
-        // --- SELLER FLOW ---
-        else if (currentStep === 100) { // Address Input
+        }, 1000);
+    };
+
+    // --- SELLER FLOW (Legacy Step-Based) ---
+    const processSellerFlow = (currentStep, value) => {
+        if (currentStep === 100) { // Address Input
             setUserData(prev => ({ ...prev, address: value }));
             setStep(101);
             generateCma(value);
@@ -222,7 +283,7 @@ const ChatPage = () => {
         }
     };
 
-    // --- BUYER HELPERS ---
+    // --- SHARED / LEGACY HELPERS ---
     const askSubscription = () => {
         addAiMessage(t('chat.ask_subscription'));
         setTimeout(() => {
@@ -234,36 +295,6 @@ const ChatPage = () => {
                 ]
             }]);
         }, 500);
-    };
-
-    const showSummary = () => {
-        setIsTyping(true);
-        setTimeout(() => {
-            setIsTyping(false);
-            const summary = `
-        Location: ${userData.location}
-        Budget: ${userData.budget}
-        Bedrooms: ${userData.bedrooms}
-        Bathrooms: ${userData.bathrooms}
-        Land: ${userData.land}
-        Constraints: ${userData.constraints.join(', ') || 'None'}
-      `;
-
-            setMessages(prev => [...prev, {
-                text: t('chat.summary_title') + '\n' + summary,
-                isAi: true
-            }]);
-
-            setTimeout(() => {
-                setMessages(prev => [...prev, {
-                    type: 'options',
-                    options: [
-                        { label: t('chat.confirm_btn'), value: 'CONFIRM' },
-                        { label: t('chat.modify_btn'), value: 'MODIFY' }
-                    ]
-                }]);
-            }, 500);
-        }, 1000);
     };
 
     const mockProperties = [
@@ -299,18 +330,57 @@ const ChatPage = () => {
         }
     ];
 
-    const showResults = () => {
+    const parseBudget = (budgetStr) => {
+        if (!budgetStr) return { min: null, max: null };
+        const clean = budgetStr.toLowerCase().replace(/,/g, '');
+        let num = parseFloat(clean.match(/[\d.]+/)?.[0]);
+        if (!num) return { min: null, max: null };
+
+        if (clean.includes('k')) num *= 1000;
+        if (clean.includes('m') || clean.includes('million')) num *= 1000000;
+
+        // Simple heuristic: if user says "around 1.5m", we search 1.2m to 1.8m
+        return { min: num * 0.8, max: num * 1.2 };
+    };
+
+    const fetchRealProperties = async () => {
+        try {
+            const { min, max } = parseBudget(userData.budget);
+            const beds = parseInt(userData.bedrooms) || 3;
+            const location = userData.location || 'auckland';
+
+            const params = new URLSearchParams({
+                location,
+                minPrice: min ? Math.floor(min) : '',
+                maxPrice: max ? Math.floor(max) : '',
+                bedrooms: beds
+            });
+
+            const res = await fetch(`http://localhost:3001/api/search?${params}`);
+            const data = await res.json();
+            return data.success ? data.data : [];
+        } catch (err) {
+            console.error("Failed to fetch properties", err);
+            return [];
+        }
+    };
+
+    const showResults = async () => {
+        setUserData(prev => ({ ...prev, resultsShown: true }));
         addAiMessage(t('chat.searching'));
+
+        // Fetch Real Data
+        const realProperties = await fetchRealProperties();
+
         setTimeout(() => {
             addAiMessage(t('chat.results_intro'));
 
-            // Fetch Off-Market properties
+            // Fetch Off-Market properties (Local Mock)
             const offMarketProps = JSON.parse(localStorage.getItem('properties') || '[]')
                 .filter(p => p.visibility === 'public');
 
-            // Format them to match PropertyCard props
             const formattedOffMarket = offMarketProps.map(p => ({
-                id: p.id,
+                id: `off-${p.id}`,
                 address: p.address,
                 price: p.valuation,
                 bedrooms: '3', // Mock default
@@ -323,7 +393,12 @@ const ChatPage = () => {
                 description: `Exclusive off-market opportunity. ${p.reason}. ${p.plan}`
             }));
 
-            const allResults = [...formattedOffMarket, ...mockProperties];
+            // Combine Real + Off-Market + Mock Fallback if needed
+            let allResults = [...formattedOffMarket, ...realProperties];
+
+            if (allResults.length === 0) {
+                allResults = mockProperties; // Fallback if scraper fails/returns 0
+            }
 
             setTimeout(() => {
                 setMessages(prev => [...prev, {
@@ -393,7 +468,6 @@ const ChatPage = () => {
         }, 1500);
     };
 
-    // --- SELLER HELPERS ---
     const generateCma = (address, isRegen = false) => {
         addAiMessage(t('chat.generating_cma'));
         setTimeout(() => {
@@ -525,7 +599,12 @@ const ChatPage = () => {
                 <h2 style={{ fontSize: '1.25rem', fontWeight: '600', color: 'var(--color-primary)' }}>
                     AI Agent
                 </h2>
-                <LanguageToggle />
+                <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+                    <LanguageToggle />
+                    <button onClick={onLogout} className="btn" style={{ fontSize: '0.875rem', padding: '0.5rem 1rem', background: '#f1f5f9', color: '#64748b' }}>
+                        Logout
+                    </button>
+                </div>
             </div>
 
             {/* Chat Area */}
@@ -666,7 +745,7 @@ const ChatPage = () => {
             {/* Input Area */}
             <div style={{ padding: '1rem', background: 'var(--bg-main)' }}>
                 <div className="container" style={{ maxWidth: '800px' }}>
-                    <ChatInput onSend={handleUserResponse} disabled={step === 12 || isTyping} />
+                    <ChatInput onSend={handleUserResponse} disabled={isTyping} />
                 </div>
             </div>
         </div>

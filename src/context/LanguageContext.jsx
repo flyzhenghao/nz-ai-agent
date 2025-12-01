@@ -162,8 +162,7 @@ export const translations = {
             pref_rating: "好口碑/高评分",
             pref_network: "广阔人脉/自带流量",
             agent_recommendation: "根据您的偏好，这是我们为您推荐的最佳经纪人：",
-            pref_network: "广阔人脉/自带流量",
-            agent_recommendation: "根据您的偏好，这是我们为您推荐的最佳经纪人：",
+
             ask_sms: "您想直接给这位经纪人发短信吗？",
             sms_template_intro: "这是为您准备的短信模版：",
             sms_template: "你好 [Agent Name]，我想出售位于 [Address] 的房产，请联系我。",
@@ -189,8 +188,6 @@ export const translations = {
         },
         dashboard: {
             title: "经纪人仪表盘",
-            clients: "活跃客户",
-            persona: "客户画像",
             clients: "活跃客户",
             properties: "暗盘管理",
             persona: "客户画像",

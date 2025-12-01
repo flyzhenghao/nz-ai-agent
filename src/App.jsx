@@ -5,54 +5,88 @@ import LandingPage from './pages/LandingPage';
 import ChatPage from './pages/ChatPage';
 import AgentDashboard from './pages/AgentDashboard';
 import AgentAuth from './pages/AgentAuth';
+import UserAuth from './pages/UserAuth';
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // Agent Auth State
+  const [isAgentAuthenticated, setIsAgentAuthenticated] = useState(false);
+  const [currentAgent, setCurrentAgent] = useState(null);
+
+  // User Auth State
+  const [isUserAuthenticated, setIsUserAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
 
   useEffect(() => {
-    const localAuth = localStorage.getItem('agentAuth');
-    const sessionAuth = sessionStorage.getItem('agentAuth');
-    const auth = localAuth || sessionAuth;
+    // Check Agent Auth
+    const localAgentAuth = localStorage.getItem('agentAuth');
+    const sessionAgentAuth = sessionStorage.getItem('agentAuth');
+    const agentAuth = localAgentAuth || sessionAgentAuth;
 
-    if (auth) {
-      setIsAuthenticated(true);
-      setCurrentUser(JSON.parse(auth));
+    if (agentAuth) {
+      setIsAgentAuthenticated(true);
+      setCurrentAgent(JSON.parse(agentAuth));
+    }
+
+    // Check User Auth
+    const localUserAuth = localStorage.getItem('clientAuth');
+    const sessionUserAuth = sessionStorage.getItem('clientAuth');
+    const userAuth = localUserAuth || sessionUserAuth;
+
+    if (userAuth) {
+      setIsUserAuthenticated(true);
+      setCurrentUser(JSON.parse(userAuth));
     }
   }, []);
 
-  const handleLogin = (data, rememberMe) => {
+  // --- Agent Handlers ---
+  const handleAgentLogin = (data, rememberMe) => {
     if (rememberMe) {
       localStorage.setItem('agentAuth', JSON.stringify(data));
     } else {
       sessionStorage.setItem('agentAuth', JSON.stringify(data));
     }
-    setCurrentUser(data);
-    setIsAuthenticated(true);
+    setCurrentAgent(data);
+    setIsAgentAuthenticated(true);
   };
 
-  const handleLogout = () => {
+  const handleAgentLogout = () => {
     localStorage.removeItem('agentAuth');
     sessionStorage.removeItem('agentAuth');
-    setIsAuthenticated(false);
-    setCurrentUser(null);
+    setIsAgentAuthenticated(false);
+    setCurrentAgent(null);
   };
 
-  const handleUpdateUser = (updatedData) => {
-    const newUser = { ...currentUser, ...updatedData };
-    setCurrentUser(newUser);
+  const handleUpdateAgent = (updatedData) => {
+    const newAgent = { ...currentAgent, ...updatedData };
+    setCurrentAgent(newAgent);
 
-    // Update storage
     if (localStorage.getItem('agentAuth')) {
-      localStorage.setItem('agentAuth', JSON.stringify(newUser));
+      localStorage.setItem('agentAuth', JSON.stringify(newAgent));
     } else {
-      sessionStorage.setItem('agentAuth', JSON.stringify(newUser));
+      sessionStorage.setItem('agentAuth', JSON.stringify(newAgent));
     }
 
-    // Update in agentUsers list (mock DB)
     const users = JSON.parse(localStorage.getItem('agentUsers') || '[]');
-    const updatedUsers = users.map(u => u.email === currentUser.email ? newUser : u);
+    const updatedUsers = users.map(u => u.email === currentAgent.email ? newAgent : u);
     localStorage.setItem('agentUsers', JSON.stringify(updatedUsers));
+  };
+
+  // --- User Handlers ---
+  const handleUserLogin = (data, rememberMe) => {
+    if (rememberMe) {
+      localStorage.setItem('clientAuth', JSON.stringify(data));
+    } else {
+      sessionStorage.setItem('clientAuth', JSON.stringify(data));
+    }
+    setCurrentUser(data);
+    setIsUserAuthenticated(true);
+  };
+
+  const handleUserLogout = () => {
+    localStorage.removeItem('clientAuth');
+    sessionStorage.removeItem('clientAuth');
+    setIsUserAuthenticated(false);
+    setCurrentUser(null);
   };
 
   return (
@@ -60,10 +94,23 @@ function App() {
       <Router>
         <Routes>
           <Route path="/" element={<LandingPage />} />
-          <Route path="/chat" element={<ChatPage />} />
+
+          {/* User Auth Route */}
+          <Route
+            path="/auth"
+            element={isUserAuthenticated ? <Navigate to="/chat" /> : <UserAuth onLogin={handleUserLogin} />}
+          />
+
+          {/* Protected Chat Route */}
+          <Route
+            path="/chat"
+            element={isUserAuthenticated ? <ChatPage user={currentUser} onLogout={handleUserLogout} /> : <Navigate to="/auth" />}
+          />
+
+          {/* Agent Routes */}
           <Route
             path="/agent"
-            element={isAuthenticated ? <AgentDashboard user={currentUser} onLogout={handleLogout} onUpdateUser={handleUpdateUser} /> : <AgentAuth onLogin={handleLogin} />}
+            element={isAgentAuthenticated ? <AgentDashboard user={currentAgent} onLogout={handleAgentLogout} onUpdateUser={handleUpdateAgent} /> : <AgentAuth onLogin={handleAgentLogin} />}
           />
         </Routes>
       </Router>
